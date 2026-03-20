@@ -1,0 +1,91 @@
+# ==============================================================================
+# Qurios Platform - Docker Compose
+# ==============================================================================
+# This file runs the Qurios backend services locally using Docker.
+#
+# External managed services (NOT containerized - you need accounts):
+#   - Supabase (PostgreSQL + Auth): https://supabase.com
+#   - Mem0 (Vector Store):          https://mem0.ai
+#   - Google Gemini (AI):           https://aistudio.google.com
+#
+# Usage:
+#   docker compose up              # Start all services
+#   docker compose up query-engine # Start only the query engine
+#   docker compose logs -f         # Follow logs
+#   docker compose down            # Stop all services
+#
+# NOTE: You must fill in .env before running. See .env.example.
+# ==============================================================================
+
+services:
+  # --------------------------------------------------------------------------
+  # Query Engine (Python FastAPI) - Port 8000
+  # Handles queries against minds using Mem0 + Gemini
+  # --------------------------------------------------------------------------
+  query-engine:
+    build:
+      context: ./qurios-all-tooluse
+      dockerfile: Dockerfile.fastapi
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - ENVIRONMENT=dev
+      - X402_ENABLED=false
+    volumes:
+      - ./qurios-all-tooluse:/app
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+
+  # --------------------------------------------------------------------------
+  # Memory Pipeline (NestJS) - Port 3001
+  # Creates minds, ingests content, generates memories
+  # --------------------------------------------------------------------------
+  memory-pipeline:
+    build:
+      context: ./qurios-memory-generation-pipeline
+      dockerfile: Dockerfile
+    ports:
+      - "3001:3001"
+    env_file:
+      - .env
+    environment:
+      - SERVER_PORT=3001
+    volumes:
+      - ./qurios-memory-generation-pipeline:/app
+      - /app/node_modules
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    restart: unless-stopped
+
+  # --------------------------------------------------------------------------
+  # Web Application (React + Vite) - Port 8080
+  # Frontend for creating and chatting with minds
+  # --------------------------------------------------------------------------
+  web-app:
+    build:
+      context: ./qurios-collab-interface
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      - VITE_LLM_BASE_URL=http://localhost:8000
+      - VITE_MINDS_BASE_URL=http://localhost:3001
+    depends_on:
+      query-engine:
+        condition: service_healthy
+      memory-pipeline:
+        condition: service_healthy
+    restart: unless-stopped
